@@ -1,0 +1,208 @@
+%compare first and second order mlp
+function mlp_order_compare()
+
+    number_of_inputs = 2;
+    number_of_hidden_units = 10;
+    number_of_outputs = 1;
+    
+    weight_labels = {'input_to_hidden_weights', 'hidden_to_output_weights'};
+    
+    input_to_hidden_weights_dimensions = [number_of_inputs+1,number_of_hidden_units];
+    hidden_to_output_weights_dimensions = [number_of_hidden_units+1,number_of_outputs];
+    
+    weight_dimensions = {input_to_hidden_weights_dimensions, hidden_to_output_weights_dimensions};
+    
+    first_order_derivative_order = 1;
+    first_order_mlp = derivative_network(...
+        first_order_derivative_order,...
+        weight_labels,...
+        weight_dimensions,...
+        @mlp);
+    
+    second_order_derivative_order = 2;
+    second_order_mlp = derivative_network(...
+        second_order_derivative_order,...
+        weight_labels,...
+        weight_dimensions,...
+        @mlp);
+    
+    compare_networks(first_order_mlp, second_order_mlp);
+    
+end
+
+function [output, network] = mlp(input, network)
+
+    input_with_bias = [input; 1];
+    
+    [network, weighted_input] = network.traverse_weight_matrix_connection(...
+                'input_to_hidden_weights', input_with_bias);
+            
+	[network, hidden_output] = network.traverse_functional_node(...
+                'sigmoid', weighted_input);
+            
+	hidden_with_bias = [hidden_output; 1];
+    
+    [network, weighted_hidden] = network.traverse_weight_matrix_connection(...
+                'hidden_to_output_weights', hidden_with_bias);
+            
+    [network, output] = network.traverse_functional_node(...
+                'sigmoid', weighted_hidden);
+            
+end
+
+function compare_networks(first_order_mlp, second_order_mlp)
+    
+    square_matrix_size = 100;
+    discriminant_matrix = zeros(square_matrix_size);
+    for i = 1:square_matrix_size
+        for j = 1:square_matrix_size
+            
+            %faded circle
+            discriminant_matrix(i,j) = ... 
+                norm([i-square_matrix_size/2, j-square_matrix_size/2]) * ...
+                (1/2)^(1/2)/ square_matrix_size*2;
+            
+        end
+    end
+    
+    number_of_inputs = numel(discriminant_matrix);
+    training_indices = randperm(number_of_inputs, round(number_of_inputs/2));
+    number_of_training_inputs = length(training_indices);
+    
+    time1 = 0;
+    time2 = 0;
+    
+    errors1 = [];
+    errors2 = [];
+    
+    batch_size = 3;
+    
+    while true
+        if time1 < time2
+            tic;
+            first_order_mlp = first_order_mlp.begin_batch();           
+            for training_index = training_indices(randi(number_of_training_inputs, [batch_size, 1]))
+                [training_x, training_y] = ind2sub(size(discriminant_matrix),training_index);
+                first_order_mlp = first_order_mlp.learn_batch(vector_prediction, vector_target)
+            
+            errors1(end+1) = first_order_mlp.run_iteration(); %#ok<AGROW>
+            time1 = time1 + toc;
+        else
+            tic;
+            second_order_mlp.begin_batch();
+            errors2(end+1) = second_order_mlp.run_iteration(); %#ok<AGROW>
+            time2 = time2 + toc;
+        end
+    end
+    
+end
+
+
+
+
+
+[x_indices, y_indices] = ind2sub(size(discriminant_matrix),...
+                            1:numel(discriminant_matrix));
+
+
+hidden_layer_size = 10;
+input_to_hidden_weights = (rand(3, hidden_layer_size)-0.5)/10;
+hidden_to_output_weights = (rand(hidden_layer_size + 1, 1)-0.5)/10;
+number_of_weight_matrices = 2;
+
+while true % keep training
+    %stochastic batches
+    all_indices_shuffled = randperm(numel(discriminant_matrix));
+
+    inputs = [x_indices(all_indices_shuffled)', y_indices(all_indices_shuffled)'];
+
+    
+    number_of_inputs = size(inputs,1);
+    batch_size = 5;
+    
+    
+    
+    weight_matrix_dimensions = ...
+    [...    
+     max([size(input_to_hidden_weights,1),...
+          size(hidden_to_output_weights,1)]),...
+     max([size(input_to_hidden_weights,2),...
+          size(hidden_to_output_weights,2)]),...
+     number_of_weight_matrices];
+                                
+    error = 0;
+    for batch_index = 1:batch_size:number_of_inputs
+        
+        jacobian = [];
+        for input_index = 0:(batch_size-1)
+            
+            input = inputs(batch_index + input_index, :)';
+            target = discriminant_matrix(input(1),input(2));
+            input = [input;50]; %#ok<AGROW>
+            
+            
+            
+            
+            input_signal = ...
+            struct('io_value',num2cell(input),...
+                   'past_weight_partials',...
+                   deal(zeros(weight_matrix_dimensions)));
+            
+            hidden_signal = io_node(input_signal, ...
+                                    input_to_hidden_weights,... 
+                                    1, 'sigmoid');
+            
+            hidden_signal(end+1).io_value = 50; %#ok<SAGROW>
+            hidden_signal(end).past_weight_partials = zeros(weight_matrix_dimensions);
+                                
+                                
+            output_signal = io_node(hidden_signal,hidden_to_output_weights,...
+                                    2,'sigmoid');
+            error = error + abs(output_signal.io_value-target);
+            jacobian = [jacobian, ...
+                        ...
+                            reshape((output_signal.io_value-target)*...
+                            output_signal.past_weight_partials,[],1)...
+                        ]; %#ok<AGROW>
+        end
+
+        for update_index = 1:batch_size
+            weight_update = reshape(jacobian(:,update_index),weight_matrix_dimensions);
+            
+    input_to_hidden_weights = input_to_hidden_weights - ...
+    0.001*reshape(weight_update(1:size(input_to_hidden_weights,1),...
+                                1:size(input_to_hidden_weights,2),1),...
+                                size(input_to_hidden_weights));
+        
+    hidden_to_output_weights = hidden_to_output_weights - ...
+    0.001*reshape(weight_update(1:size(hidden_to_output_weights,1),...
+                                1:size(hidden_to_output_weights,2),2),...
+                                size(hidden_to_output_weights));
+                        
+        end
+        
+        
+        
+    end
+    disp(error/batch_index);%average error
+    %quick validation
+        output = zeros(square_matrix_size);
+        for i = 1:square_matrix_size
+    
+            for j = 1:square_matrix_size
+            
+                input = [i,j,50];
+                hidden_layer = 1./(1+exp(-1*input*input_to_hidden_weights));
+                output(i,j) = 1./(1+exp(-1*[hidden_layer,50]*...
+                                        hidden_to_output_weights));
+       
+            end
+        end
+
+        imshow(output);
+
+        pause(0.1);
+    
+end
+
+end

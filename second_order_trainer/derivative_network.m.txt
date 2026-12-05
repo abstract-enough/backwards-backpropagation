@@ -1,0 +1,380 @@
+%first or second order
+classdef derivative_network
+    
+    properties
+        weight_labels
+        weight_dimensions
+        weights
+        
+        network_function
+        
+        d_output_over_d_weights
+        d2_output_over_d_weights2
+        derivative_order
+        
+    end
+    
+    methods
+        
+        function network_object = derivative_network(...
+            derivative_order, weight_labels, weight_dimensions, network_function)
+        
+            network_object.weight_labels = weight_labels;
+            network_object.weight_dimensions = weight_dimensions;
+            network_object.derivative_order = derivative_order;
+            network_object.network_function = network_function;
+            
+            number_of_weights = length(weight_dimensions);
+            network_object.weights = cell(number_of_weights,1);
+            for weight_index = 1:number_of_weights
+                network_object.weights{weight_index} = (rand(weight_dimensions{weight_index})-0.5) / 10;
+            end
+            
+        end
+        
+        %i/o of any dimension ok
+        function [network_object, output] = ...
+                traverse_functional_node( ...
+                network_object, functional_node_label, input)
+            
+            if network_object.processing_batch == false
+                need_first_order_derivative = false;
+                need_second_order_derivative = false;
+            elseif strcmp(network_object.derivative_order, 'first_order')
+                need_first_order_derivative = true;
+                need_second_order_derivative = false;
+            elseif strcmp(network_object.derivative_order, 'second_order')
+                need_first_order_derivative = true;
+                need_second_order_derivative = true;
+            end
+              
+            if strcmp(functional_node_label, 'tanh')
+                output = tanh(input);
+                if need_first_order_derivative
+                    d_out_over_d_in = 1-output.^2;
+                    if need_second_order_derivative
+                        d2_out_over_d_in2 = -2*output.*sech(input).^2;
+                    end
+                end
+            elseif strcmp(functional_node_label, 'sigmoid')
+                output = 1./(1+exp(-1*input));
+                if need_first_order_derivative
+                    d_out_over_d_in = output.*(1-output);
+                    if need_second_order_derivative
+                        d2_out_over_d_in2 = -2*sinh(input/2).^4.*csch(input).^3;
+                    end
+                end
+            elseif strcmp(functional_node_label, 'linear')
+                %for connecting nodes without intermediate weight
+                output = input;
+                if need_first_order_derivative
+                    d_out_over_d_in = ones(size(output));
+                    if need_second_order_derivative
+                        d2_out_over_d_in2 = 0;
+                    end
+                end
+            elseif strcmp(functional_node_label, 'relu')
+                output = input;
+                output(input < 0) = 0;
+                if need_first_order_derivative
+                    d_out_over_d_in = ones(size(output));
+                    d_out_over_d_in(input < 0) = 0;
+                    if need_second_order_derivative
+                        d2_out_over_d_in2 = 0;
+                    end
+                end
+            end
+            
+            if need_second_order_derivative%save as temporary information
+                if ~isempty(network_object.d_output_over_d_weights)%if already passed through weight connection
+                    d_input_over_d_weights = network_object.d_output_over_d_weights;
+                end
+            end
+                
+            if need_first_order_derivative
+                if ~isempty(network_object.d_output_over_d_weights)%if already passed through weight connection
+                    number_of_weights = length(network_object.weight_dimensions);
+                    for weight_index = 1:number_of_weights
+                        for functional_index = 1:numel(output)
+                            network_object.d_output_over_d_weights{weight_index, functional_index} = ...
+                                network_object.d_output_over_d_weights{weight_index, functional_index}.*...
+                                d_out_over_d_in(functional_index);
+                        end
+                    end
+                    
+                    if need_second_order_derivative
+                        
+                        d2_input_over_d_weights2 = network_object.d2_output_over_d_weights2;
+                        
+                        network_object.d2_output_over_d_weights2 = cell(number_of_weights);
+                        for weight_1_index = 1:number_of_weights%m
+                            weight_1_dimensions = network_object.weight_dimensions{weight_1_index};
+                            for weight_2_index = 1:number_of_weights%j
+                                weight_2_dimensions = network_object.weight_dimensions{weight_2_index};
+                                network_object.d2_output_over_d_weights2 = zeros([weight_1_dimensions,weight_2_dimensions]);
+                            end
+                        end
+                        
+                        for weight_1_index = 1:number_of_weights%m
+                            weight_1_dimensions = network_object.weight_dimensions{weight_1_index};
+                            weight_1_element_subindices = cell(length(weight_1_dimensions),1);
+                            for weight_2_index = 1:number_of_weights%j
+                                weight_2_dimensions = network_object.weight_dimensions{weight_2_index};
+                                weight_2_element_subindices = cell(length(weight_2_dimensions),1);
+                                for weight_1_element_index = 1:prod(weight_1_dimensions)
+                                    [weight_1_element_subindices{:}] = ind2sub(weight_1_dimensions, weight_1_element_index);%no
+                                    for weight_2_element_index = 1:prod(weight_2_dimensions)
+                                        [weight_2_element_subindices{:}] = ind2sub(weight_2_dimensions, weight_2_element_index);%kl
+                                        for functional_index = 1:numel(output)%i
+                                            second_derivative_update = ...
+                                                d_input_over_d_weights{weight_1_index,functional_index}(weight_1_element_subindices{:})*...
+                                                d2_out_over_d_in2(functional_index)*...
+                                                d_input_over_d_weights{weight_2_index,functional_index}(weight_2_element_subindices{:})+...
+                                                d_out_over_d_in(functional_index)*...
+                                                d2_input_over_d_weights2...
+                                                {weight_1_index, weight_2_index, functional_index}...
+                                                (weight_1_element_subindices{:},weight_2_element_subindices{:});
+                                            %symmetrical mixed partials
+                                            network_object.d2_output_over_d_weights2...
+                                                {weight_1_index, weight_2_index, functional_index}...
+                                                (weight_1_element_subindices{:},weight_2_element_subindices{:}) = second_derivative_update;
+                                            network_object.d2_output_over_d_weights2...
+                                                {weight_2_index, weight_1_index, functional_index}...
+                                                (weight_2_element_subindices{:},weight_1_element_subindices{:}) = second_derivative_update;
+                                                
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        
+        %vector i/o, matrix weight
+        function [network_object, output] = ...
+                traverse_weight_matrix_connection( ...
+                network_object, weight_connection_label, input)
+            
+            number_of_weights = length(network_object.weight_labels);
+            for this_weight_index = 1:number_of_weights%i
+                if strcmp(network_object.weight_labels{this_weight_index}, weight_connection_label)
+                    break;
+                end
+            end
+            
+            output = network_object.weights{this_weight_index} * input;
+                
+            if need_first_order_derivative
+                
+                if ~isempty(network_object.d_output_over_d_weights)
+                    d_input_over_d_weights = network_object.d_output_over_d_weights;
+                else
+                    d_input_over_d_weights = [];
+                end
+                
+                number_of_outputs = length(outputs);
+                
+                network_object.d_output_over_d_weights = cell(number_of_weights,number_of_outputs);
+                for weight_index = 1:number_of_weights%l
+                    for output_index = 1:number_of_outputs%j
+                        network_object.d_output_over_d_weights{weight_index,output_index} = ...
+                            zeros(network_object.weight_dimensions{weight_index});
+                    end
+                end
+                
+                number_of_inputs = length(inputs);
+                for output_index = 1:number_of_outputs%j
+                    for weight_index = 1:number_of_weights%l
+                        weight_connection_dimension = network_object.weight_dimensions{weight_index};
+                        for weight_element_index = 1:prod(weight_connection_dimension)%mn(or more dimensions)
+                            for input_index = 1:number_of_inputs%k
+                                if weight_index == this_weight_index%i==l
+                                    if sub2ind(weight_connection_dimension,output_index,input_index) == weight_element_index%j==m && k == n
+                                        network_object.d_output_over_d_weights{weight_index, output_index}(weight_element_index) = ...
+                                            network_object.d_output_over_d_weights{weight_index, output_index}(weight_element_index) + ...
+                                            input(input_index);
+                                    end
+                                end
+                                if ~isempty(d_input_over_d_weights)
+                                    if input_index <= size(d_input_over_d_weights,2)%not a bias input
+                                        network_object.d_output_over_d_weights{weight_index, output_index}(weight_element_index) = ...
+                                            network_object.d_output_over_d_weights{weight_index, output_index}(weight_element_index) + ...
+                                            network_object.weights{this_weight_index}(output_index,input_index) * ...
+                                            d_input_over_d_weights{weight_index, input_index}(weight_element_index);
+                                    end
+                               end
+                            end
+                        end
+                    end
+                end
+                
+                if need_second_order_derivative
+                        
+                    if ~isempty(network_object.d_output_over_d_weights)
+                        d2_input_over_d_weights2 = network_object.d2_output_over_d_weights2;
+                    else
+                        d2_input_over_d_weights2 = [];
+                    end
+                    
+                    network_object.d2_output_over_d_weights2 = cell(number_of_weights);
+                    for weight_1_index = 1:number_of_weights%o
+                        weight_1_dimensions = network_object.weight_dimensions{weight_1_index};
+                        for weight_2_index = 1:number_of_weights%l
+                            weight_2_dimensions = network_object.weight_dimensions{weight_2_index};
+                            network_object.d2_output_over_d_weights2 = zeros([weight_1_dimensions,weight_2_dimensions]);
+                        end
+                    end
+                    
+                    for weight_1_index = 1:number_of_weights%o
+                        weight_1_dimensions = network_object.weight_dimensions{weight_1_index};
+                        weight_1_element_subindices = cell(length(weight_1_dimensions),1);
+                        for weight_2_index = 1:number_of_weights%l
+                            weight_2_dimensions = network_object.weight_dimensions{weight_2_index};
+                            weight_2_element_subindices = cell(length(weight_2_dimensions),1);
+                            for weight_1_element_index = 1:prod(weight_1_dimensions)
+                                [weight_1_element_subindices{:}] = ind2sub(weight_1_dimensions, weight_1_element_index);%pq
+                                for weight_2_element_index = 1:prod(weight_2_dimensions)
+                                    [weight_2_element_subindices{:}] = ind2sub(weight_2_dimensions, weight_2_element_index);%mn
+                                    for output_index = 1:number_of_outputs%j
+                                        for input_index = 1:number_of_inputs%k
+                                            if weight_2_index == this_weight_index%i ==l
+                                                if sub2ind(network_object.weight_dimensions{weight_2_index},output_index,input_index) == weight_2_element_index%j==m&&k==n
+                                                    if input_index <= size(d_input_over_d_weights,2)%not a bias input
+                                                        second_derivative_update = ...
+                                                            d_input_over_d_weights{weight_1_index, input_index}(weight_1_element_index);
+                                                        network_object.d2_output_over_d_weights2...
+                                                            {weight_1_index,weight_2_index,output_index}...
+                                                            (weight_1_element_subindices{:},weight_2_element_subindices{:}) = ...
+                                                            network_object.d2_output_over_d_weights2...
+                                                            {weight_1_index,weight_2_index,output_index}...
+                                                            (weight_1_element_subindices{:},weight_2_element_subindices{:}) + ...
+                                                            second_derivative_update;
+                                                        network_object.d2_output_over_d_weights2...
+                                                            {weight_2_index,weight_1_index,output_index}...
+                                                            (weight_2_element_subindices{:},weight_1_element_subindices{:}) = ...
+                                                            network_object.d2_output_over_d_weights2...
+                                                            {weight_2_index,weight_1_index,output_index}...
+                                                            (weight_2_element_subindices{:},weight_1_element_subindices{:}) + ...
+                                                            second_derivative_update;
+                                                    end
+                                                end
+                                            end
+                                            if weight_1_index == this_weight_index%i==o
+                                                if sub2ind(network_object.weight_dimensions{weight_1_index},output_index,input_index) == weight_1_element_index%j==p&&k==q
+                                                    if input_index <= size(d_input_over_d_weights,2)%not a bias input
+                                                        second_derivative_update = ...
+                                                            d_input_over_d_weights{weight_2_index, input_index}(weight_2_element_index);
+                                                        network_object.d2_output_over_d_weights2...
+                                                            {weight_1_index,weight_2_index,output_index}...
+                                                            (weight_1_element_subindices{:},weight_2_element_subindices{:}) = ...
+                                                            network_object.d2_output_over_d_weights2...
+                                                            {weight_1_index,weight_2_index,output_index}...
+                                                            (weight_1_element_subindices{:},weight_2_element_subindices{:}) + ...
+                                                            second_derivative_update;
+                                                        network_object.d2_output_over_d_weights2...
+                                                            {weight_2_index,weight_1_index,output_index}...
+                                                            (weight_2_element_subindices{:},weight_1_element_subindices{:}) = ...
+                                                            network_object.d2_output_over_d_weights2...
+                                                            {weight_2_index,weight_1_index,output_index}...
+                                                            (weight_2_element_subindices{:},weight_1_element_subindices{:}) + ...
+                                                            second_derivative_update;
+                                                    end
+                                                end
+                                            end
+                                            second_derivative_update = ...
+                                                network_object.weights{this_weight_index}(output_index, input_index)* ...
+                                                d2_input_over_d_weights2{weight_1_index,weight_2_index,output_index,input_index} ...
+                                                (weight_1_element_subindices{:},weight_2_element_subindices{:});
+                                            network_object.d2_output_over_d_weights2...
+                                                {weight_1_index,weight_2_index,output_index}...
+                                                (weight_1_element_subindices{:},weight_2_element_subindices{:}) = ...
+                                                network_object.d2_output_over_d_weights2...
+                                                {weight_1_index,weight_2_index,output_index}...
+                                                (weight_1_element_subindices{:},weight_2_element_subindices{:}) + ...
+                                                second_derivative_update;
+                                            network_object.d2_output_over_d_weights2...
+                                                {weight_2_index,weight_1_index,output_index}...
+                                                (weight_2_element_subindices{:},weight_1_element_subindices{:}) = ...
+                                                network_object.d2_output_over_d_weights2...
+                                                {weight_2_index,weight_1_index,output_index}...
+                                                (weight_2_element_subindices{:},weight_1_element_subindices{:}) + ...
+                                                second_derivative_update; 
+                                        end
+                                    end
+                                end    
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        
+        %matrix i/o, matrix weight
+        function [network_object, output] = ...
+                traverse_convolutional_layer( ...
+                network_object, weight_connection_label, input)
+            %perform a split of input into windows
+            %shared weight matrix correlate to output (scalar passes)
+            
+        end
+        
+        %matrix i/o
+        function [network_object, output] = ...
+                traverse_pooling_layer( ...
+                network_object, pooling_layer_type, input)
+        end
+        
+        %general dimensional i/o
+        function network_object = learn_batch(network_object, inputs, targets)
+            
+            network_object.d_output_over_d_weights = [];
+            if network_object.derivative_order == 2
+                network_object.d2_output_over_d_weights2 = [];
+            end
+            
+            number_of_input_dimensions = ndims(inputs);
+            length_of_batch = size(inputs,number_of_input_dimensions);
+            
+            outputs_dimensions = size(targets);
+            dimensions_of_output = outputs_dimensions(1:end-1);
+            
+            other_dimensions = repmat({':'},[number_of_input_dimensions-1,1]);
+            
+            number_of_weights = length(network_object.weight_labels);
+            number_of_outputs = prod(dimensions_of_output); 
+            
+            jacobian = cell(size_of_batch,number_of_weights);
+            if network_object.derivative_order == 2
+                hessian = ?
+            end
+            
+            for batch_index = 1:length_of_batch
+
+                input = squeeze(inputs(other_dimensions{:},batch_index));
+                target = squeeze(targets(other_dimensions{:},batch_index));
+                
+                [output, network_object] = network_object.network_function(input, network_object);
+                
+                for output_index = 1:number_of_outputs
+                    
+                    output_element = output(output_index);
+                    target = target(output_index);
+                    
+                    for weight_index = 1:number_of_weights
+                        jacobian{batch_index, weight_index} = ...
+                            jacobian{batch_index, weight_index} +...
+                            (target - output_element)*network_object.d_output_over_d_weights{weight_index, output_index};
+                    end
+                    
+                end 
+                
+            end
+            
+        end
+        
+    end
+    
+end
+
