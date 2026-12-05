@@ -1,0 +1,126 @@
+function output_signal = ...
+         io_node( input_signal,...
+                  weight_matrix,...
+                  weight_matrix_identifier_index,...
+                  node_function )
+
+if isfield(input_signal,'past_weight_partials')
+    is_signal = true;
+else
+    is_signal = false;
+end
+              
+%signal is a struct of
+%   - input values or output values
+%   - partials of the values w.r.t. all previous weight matrices
+%     in matrix-form
+
+
+weighted_input_values = [input_signal.io_value] * weight_matrix;
+if strcmp(node_function, 'tanh')
+    output_values = 1.7159*tanh(2/3*weighted_input_values);%second derivative max at 1, function 1 at 1
+elseif strcmp(node_function , 'sigmoid')
+    output_values = 1./(1+exp(-1*weighted_input_values));
+elseif strcmp(node_function, 'linear')
+    output_values = weighted_input_values;
+else
+    output_values = 'unknown function type';
+end
+
+
+if is_signal
+    
+    number_of_output_values = length(output_values);
+    
+    if strcmp(node_function, 'tanh')
+        
+        %using output value trick
+        weighted_input_to_output_partials =...
+            1.1439- ...
+            0.3885*output_values.^2;%2/3*(1.7159-1/1.7159*output^2)
+        
+    elseif strcmp(node_function, 'sigmoid')
+        
+        %using output value trick
+        weighted_input_to_output_partials =...
+            output_values.*(1-output_values);
+        
+    elseif strcmp(node_function, 'linear')
+        
+        weighted_input_to_output_partials = ...
+            ones(1,number_of_output_values);
+        
+    else
+        weighted_input_to_output_partials = 'unknown function type';
+    end
+    
+    
+    weight_matrices_dimensions = size(input_signal(1).past_weight_partials);
+    
+    if length(weight_matrices_dimensions) == 3
+        output_past_weight_partials = zeros(...
+            weight_matrices_dimensions(1),...
+            weight_matrices_dimensions(2),...
+            weight_matrices_dimensions(3),...
+            number_of_output_values);
+    else
+        output_past_weight_partials = zeros(...
+            weight_matrices_dimensions(1),...
+            weight_matrices_dimensions(2),...
+            1,...
+            number_of_output_values);
+    end
+    
+    number_of_input_values = length(input_signal);
+    for output_signal_index = 1:number_of_output_values
+        
+        for input_signal_index = 1:length(input_signal)
+            
+            partial_multiplier = ...
+                weighted_input_to_output_partials(output_signal_index)*...
+                weight_matrix(input_signal_index,output_signal_index);
+            
+            output_past_weight_partials(:,:,:,output_signal_index) = ...
+                output_past_weight_partials(:,:,:,output_signal_index) + ...
+                input_signal(input_signal_index).past_weight_partials * ...
+                partial_multiplier;
+            
+        end
+        
+        this_weight_partial = ...
+            [input_signal.io_value]' * ...
+            weighted_input_to_output_partials(output_signal_index);
+        
+        output_past_weight_partials(...
+            1:number_of_input_values,...
+            output_signal_index,...
+            weight_matrix_identifier_index,...
+            output_signal_index) = ...
+            output_past_weight_partials(...
+            1:number_of_input_values,...
+            output_signal_index,...
+            weight_matrix_identifier_index,...
+            output_signal_index) + ...
+            this_weight_partial;
+        
+    end
+    
+    output_past_weight_partials_cell = cell(number_of_output_values,1);
+    for output_index = 1:number_of_output_values
+        output_past_weight_partials_cell{output_index} = ...
+            output_past_weight_partials(:,:,:,output_index);
+    end
+    
+    output_signal = struct('io_value',...
+    num2cell(output_values'),...
+    'past_weight_partials',...
+    output_past_weight_partials_cell);
+
+else
+    
+    output_signal = struct('io_value',...
+    num2cell(output_values'));
+    
+end
+
+end
